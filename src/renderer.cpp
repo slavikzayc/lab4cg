@@ -101,8 +101,14 @@ void Renderer::init(HWND hwnd, size_t width, size_t height) {
 
 void Renderer::render() {
 	// reset cmdAllocator_ + cmdList
+	check(cmdAllocator_->Reset(), "Reset Command Allocator");
+	check(cmdList_->Reset(cmdAllocator_.Get(), nullptr), "Reset Command List");
 
 	// Get current swapchain index + buffer + rtv
+	UINT bufferIndex = swapChain_->GetCurrentBackBufferIndex();
+	ID3D12Resource* backBuffer = buffers_[bufferIndex].Get();
+	D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
+	rtvHandle.ptr += bufferIndex * rtvStride_;
 
 	// Transition backbuffer with a barrier:
 	//		Type = RESOURCE_BARRIER_TRANSITION
@@ -110,16 +116,33 @@ void Renderer::render() {
 	//		all subresources
 	//		from STATE_PRESENT to STATE_RENDER_TARGET
 	// put the barrier on the command list
+	D3D12_RESOURCE_BARRIER barrier{};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	barrier.Transition.pResource = backBuffer;
+	barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	cmdList_->ResourceBarrier(1, &barrier);
 	
 	// put clearRTV command on the cmdList
+	const float clearColor[] = { 0.1f, 0.2f, 0.4f, 1.0f };
+	cmdList_->ClearRenderTargetView(rtvHandle, clearColor, 0, nullptr);
 
 	// Transition backbuffer from RENDERER_TARGET to PRESENT
+	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+	cmdList_->ResourceBarrier(1, &barrier);
 
 	// submit command list
+	check(cmdList_->Close(), "Close Command List");
+	ID3D12CommandList* commandLists[] = { cmdList_.Get() };
+	queue_->ExecuteCommandLists(1, commandLists);
 
 	// present
+	check(swapChain_->Present(1, 0), "Present");
 
 	// waitForGPU
+	waitForGPU();
 }
 
 
@@ -127,7 +150,14 @@ void Renderer::render() {
 void Renderer::waitForGPU() {
 	UINT64 value = nextFenceValue_++;
 	// queue -> signal(fence, value) + check
+	check(queue_->Signal(fence_.Get(), value), "Signal Fence");
 	// if fence getCompletedValue < value
+	if (fence_->GetCompletedValue() < value) {
 	//		fence set eventCompletion(value, fenceEvent) + check
+		check(fence_->SetEventOnCompletion(value, fenceEvent_), "Set Fence Event");
 	// waitforsingleobject (fenceEvent)
+		if (WaitForSingleObject(fenceEvent_, INFINITE) == WAIT_FAILED) {
+			check(HRESULT_FROM_WIN32(GetLastError()), "Wait For Fence");
+		}
+	}
 }
