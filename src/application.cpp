@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include <stdexcept>
+#include <chrono>
 
 
 int Application::run(HINSTANCE instance) {
@@ -11,15 +12,22 @@ int Application::run(HINSTANCE instance) {
 
 	renderer_.init(window_.getHandle(), width, height);
 
+	auto start = std::chrono::steady_clock::now();
+
 	MSG message;
-	BOOL result;
+	while (true){
+		while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+			double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
+			if (message.message == WM_QUIT) {
+				return static_cast<int>(message.wParam);
+			}
+			TranslateMessage(&message);
+			DispatchMessage(&message);
 
-	while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
-		TranslateMessage(&message);
-		DispatchMessage(&message);
-
-		renderer_.render();
+			renderer_.render();
+		}
 	}
+	
 
 	if (result == -1) {
 		throw std::runtime_error("failed to GetMessage");
